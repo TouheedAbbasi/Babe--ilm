@@ -1,0 +1,366 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+const navy = Color(0xFF0B1F4D), gold = Color(0xFFC8901C), cream = Color(0xFFFFF8E7);
+const academy = 'Baab-e-Ilm Academy, Jamshedpur';
+late SharedPreferences prefs;
+Map<String, dynamic> db = {};
+
+void fill() {
+  db.putIfAbsent('classes', () => ['Nursery', '1', '2', '3', '4', '5']);
+  for (final k in ['students', 'teachers', 'courses', 'marks']) { db.putIfAbsent(k, () => []); }
+  for (final k in ['att', 'tatt', 'fees', 'sal']) { db.putIfAbsent(k, () => {}); }
+}
+void save() => prefs.setString('db', jsonEncode(db));
+String newId() => DateTime.now().microsecondsSinceEpoch.toString();
+String today() => DateTime.now().toIso8601String().substring(0, 10);
+String month() => today().substring(0, 7);
+List list(String k) => db[k] as List;
+Map bucket(String k, String key) => (db[k] as Map).putIfAbsent(key, () => {}) as Map;
+List inClass(String c) => list('students').where((s) => s['class'] == c).toList();
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  prefs = await SharedPreferences.getInstance();
+  db = jsonDecode(prefs.getString('db') ?? '{}');
+  fill();
+  runApp(MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      colorScheme: ColorScheme.fromSeed(seedColor: navy, primary: navy, secondary: gold),
+      scaffoldBackgroundColor: cream,
+      appBarTheme: const AppBarTheme(backgroundColor: navy, foregroundColor: Colors.white),
+    ),
+    home: const Home(),
+  ));
+}
+
+void go(BuildContext c, Widget w) => Navigator.push(c, MaterialPageRoute(builder: (_) => w));
+void toast(BuildContext c, String m) => ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
+
+Future<void> whatsapp(BuildContext c, String? phone, String msg) async {
+  var p = (phone ?? '').replaceAll(RegExp(r'\D'), '');
+  if (p.length == 11 && p.startsWith('0')) p = p.substring(1);
+  if (p.length == 10) p = '91$p';
+  final ok = await launchUrl(Uri.parse('https://wa.me/$p?text=${Uri.encodeComponent(msg)}'),
+      mode: LaunchMode.externalApplication);
+  if (!ok && c.mounted) toast(c, 'WhatsApp nahi khula');
+}
+
+Future<Map<String, String>?> form(BuildContext c, String title, List<String> fields, [Map? old]) {
+  final t = {for (final f in fields) f: TextEditingController(text: '${old?[f] ?? ''}')};
+  return showDialog<Map<String, String>>(
+    context: c,
+    builder: (d) => AlertDialog(
+      title: Text(title),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final f in fields) TextField(controller: t[f], decoration: InputDecoration(labelText: f)),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () => Navigator.pop(d, {for (final f in fields) f: t[f]!.text.trim()}),
+          child: const Text('Save')),
+      ],
+    ),
+  );
+}
+
+Widget classPicker(String value, ValueChanged<String> onPick) => Padding(
+  padding: const EdgeInsets.all(8),
+  child: Wrap(spacing: 8, children: [
+    for (final String k in list('classes').cast<String>())
+      ChoiceChip(label: Text(k), selected: k == value, onSelected: (_) => onPick(k)),
+  ]),
+);
+
+class Home extends StatelessWidget {
+  const Home({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final items = <(String, IconData, Widget)>[
+      ('Students / Admission', Icons.school, const People('students')),
+      ('Hazri', Icons.fact_check, const Attendance()),
+      ('Re-admission', Icons.upgrade, const Promote()),
+      ('Exam & Result', Icons.assignment, const People('students', result: true)),
+      ('Khabrein / Updates', Icons.campaign, const News()),
+      ('Courses', Icons.menu_book, const People('courses')),
+      ('Asatiza', Icons.person, const People('teachers')),
+      ('Classes & Backup', Icons.settings, const Settings()),
+    ];
+    return Scaffold(
+      appBar: AppBar(title: const Text('Baab-e-Ilm Academy')),
+      body: ListView(padding: const EdgeInsets.all(12), children: [
+        Image.asset('assets/logo.jpg', height: 180),
+        const SizedBox(height: 12),
+        for (final (name, icon, page) in items)
+          Card(color: Colors.white, child: ListTile(
+            leading: Icon(icon, color: gold), title: Text(name),
+            trailing: const Icon(Icons.chevron_right), onTap: () => go(context, page))),
+      ]),
+    );
+  }
+}
+
+// Students, teachers and courses share one list screen
+class People extends StatefulWidget {
+  final String kind;
+  final bool result;
+  const People(this.kind, {this.result = false, super.key});
+  @override
+  State<People> createState() => _PeopleState();
+}
+class _PeopleState extends State<People> {
+  String cls = list('classes').first;
+  bool get isS => widget.kind == 'students';
+  bool get isT => widget.kind == 'teachers';
+  List<String> get fields => isS
+      ? ['Naam', 'Walid ka naam', 'WhatsApp', 'Roll', 'Pata', 'Admission date', 'Fees']
+      : isT ? ['Naam', 'WhatsApp', 'Taleem', 'Mazmoon', 'Tankhwah']
+      : ['Naam', 'Muddat', 'Tafseel', 'Fees'];
+
+  Future<void> edit([Map? old]) async {
+    final r = await form(context, old == null ? 'Naya' : 'Edit', fields,
+        old ?? (isS ? {'Admission date': today()} : null));
+    if (r == null || r['Naam']!.isEmpty) return;
+    setState(() {
+      if (old != null) { old.addAll(r); }
+      else { list(widget.kind).add({'id': newId(), if (isS) 'class': cls, ...r}); }
+      save();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = isS ? inClass(cls) : list(widget.kind);
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.result ? 'Exam & Result' : isS ? 'Students' : isT ? 'Asatiza' : 'Courses')),
+      floatingActionButton: widget.result ? null
+          : FloatingActionButton(onPressed: edit, child: const Icon(Icons.add)),
+      body: Column(children: [
+        if (isS) classPicker(cls, (k) => setState(() => cls = k)),
+        if (isS) Text('Kul: ${rows.length}'),
+        Expanded(child: ListView(children: [
+          for (final p in rows) ListTile(
+            title: Text(p['Naam']),
+            subtitle: Text(isS ? 'Roll ${p['Roll']}  •  ${p['Walid ka naam']}'
+                : isT ? '${p['Mazmoon']}  •  ₹${p['Tankhwah']}' : '${p['Muddat']}  •  ₹${p['Fees']}\n${p['Tafseel']}'),
+            onTap: () => widget.result ? go(context, Results(p)) : edit(p),
+            trailing: widget.result || (!isS && !isT) ? null : IconButton(
+              tooltip: isS ? 'Is mahine ki fees' : 'Is mahine ki tankhwah',
+              icon: Icon(Icons.currency_rupee,
+                  color: bucket(isS ? 'fees' : 'sal', month())[p['id']] == true ? Colors.green : Colors.red),
+              onPressed: () => setState(() {
+                final m = bucket(isS ? 'fees' : 'sal', month());
+                m[p['id']] = m[p['id']] != true;
+                save();
+              })),
+            onLongPress: () async {
+              final yes = await showDialog<bool>(context: context, builder: (d) => AlertDialog(
+                title: Text('${p['Naam']} ko delete karein?'),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Nahi')),
+                  TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('Haan')),
+                ]));
+              if (yes == true) setState(() { list(widget.kind).remove(p); save(); });
+            },
+          ),
+        ])),
+      ]),
+    );
+  }
+}
+
+class Attendance extends StatefulWidget {
+  const Attendance({super.key});
+  @override
+  State<Attendance> createState() => _AttendanceState();
+}
+class _AttendanceState extends State<Attendance> {
+  String cls = list('classes').first, date = today();
+  bool teachers = false;
+  @override
+  Widget build(BuildContext context) {
+    final m = bucket(teachers ? 'tatt' : 'att', date);
+    final rows = teachers ? list('teachers') : inClass(cls);
+    return Scaffold(
+      appBar: AppBar(title: Text('Hazri $date'), actions: [
+        IconButton(icon: const Icon(Icons.calendar_month), onPressed: () async {
+          final d = await showDatePicker(context: context, initialDate: DateTime.parse(date),
+              firstDate: DateTime(2025), lastDate: DateTime.now());
+          if (d != null) setState(() => date = d.toIso8601String().substring(0, 10));
+        }),
+      ]),
+      body: Column(children: [
+        SwitchListTile(title: const Text('Asatiza ki hazri'), value: teachers,
+            onChanged: (v) => setState(() => teachers = v)),
+        if (!teachers) classPicker(cls, (k) => setState(() => cls = k)),
+        Expanded(child: ListView(children: [
+          for (final p in rows) ListTile(
+            title: Text(p['Naam']),
+            subtitle: Wrap(spacing: 8, children: [
+              for (final (label, val) in [('Hazir', true), ('Ghair-hazir', false)])
+                ChoiceChip(label: Text(label), selected: m[p['id']] == val,
+                    onSelected: (_) => setState(() { m[p['id']] = val; save(); })),
+            ]),
+            trailing: m[p['id']] != false ? null : IconButton(
+              icon: const Icon(Icons.send, color: Colors.green),
+              onPressed: () => whatsapp(context, p['WhatsApp'],
+                  'Assalamu Alaikum,\n${p['Naam']} $date ko ghair-hazir hain.\n- $academy')),
+          ),
+        ])),
+      ]),
+    );
+  }
+}
+
+class Promote extends StatefulWidget {
+  const Promote({super.key});
+  @override
+  State<Promote> createState() => _PromoteState();
+}
+class _PromoteState extends State<Promote> {
+  String from = list('classes').first;
+  String? to;
+  final picked = <String>{};
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Re-admission')),
+    body: ListView(children: [
+      const ListTile(title: Text('Purani class')),
+      classPicker(from, (k) => setState(() { from = k; picked.clear(); })),
+      const ListTile(title: Text('Nayi class')),
+      classPicker(to ?? '', (k) => setState(() => to = k)),
+      for (final s in inClass(from)) CheckboxListTile(
+        title: Text(s['Naam']), value: picked.contains(s['id']),
+        onChanged: (v) => setState(() => v! ? picked.add(s['id']) : picked.remove(s['id']))),
+      Padding(padding: const EdgeInsets.all(16), child: FilledButton(
+        onPressed: to == null || to == from || picked.isEmpty ? null : () {
+          setState(() {
+            for (final s in list('students')) { if (picked.contains(s['id'])) s['class'] = to; }
+            save();
+          });
+          toast(context, '${picked.length} bache class $to mein');
+          picked.clear();
+        },
+        child: const Text('Kamyab bachon ko promote karein'))),
+    ]),
+  );
+}
+
+class Results extends StatefulWidget {
+  final Map s;
+  const Results(this.s, {super.key});
+  @override
+  State<Results> createState() => _ResultsState();
+}
+class _ResultsState extends State<Results> {
+  Future<void> add() async {
+    final r = await form(context, 'Marks', ['Exam', 'Mazmoon', 'Marks', 'Total']);
+    if (r == null) return;
+    final got = num.tryParse(r['Marks']!), total = num.tryParse(r['Total']!);
+    if (got == null || total == null || total <= 0 || got > total) {
+      if (mounted) toast(context, 'Marks sahi likhein');
+      return;
+    }
+    setState(() { list('marks').add({'sid': widget.s['id'], ...r}); save(); });
+  }
+  String report(String exam, List rows) {
+    num got = 0, total = 0;
+    var pass = true;
+    for (final m in rows) {
+      final g = num.parse(m['Marks']), t = num.parse(m['Total']);
+      got += g; total += t;
+      if (g / t < 0.33) pass = false;
+    }
+    return '$exam - ${widget.s['Naam']}\n'
+        '${rows.map((m) => '${m['Mazmoon']}: ${m['Marks']}/${m['Total']}').join('\n')}\n'
+        'Kul: $got/$total (${(got * 100 / total).toStringAsFixed(1)}%)\n${pass ? 'Kamyab' : 'Nakam'}';
+  }
+  @override
+  Widget build(BuildContext context) {
+    final mine = list('marks').where((m) => m['sid'] == widget.s['id']).toList();
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.s['Naam'])),
+      floatingActionButton: FloatingActionButton(onPressed: add, child: const Icon(Icons.add)),
+      body: ListView(children: [
+        for (final e in mine.map((m) => m['Exam']).toSet())
+          Card(child: ListTile(
+            title: Text(report(e, mine.where((m) => m['Exam'] == e).toList())),
+            trailing: IconButton(icon: const Icon(Icons.send),
+              onPressed: () => whatsapp(context, widget.s['WhatsApp'],
+                  '${report(e, mine.where((m) => m['Exam'] == e).toList())}\n- $academy')),
+            onLongPress: () => setState(() {
+              list('marks').removeWhere((m) => m['sid'] == widget.s['id'] && m['Exam'] == e);
+              save();
+            }),
+          )),
+      ]),
+    );
+  }
+}
+
+class News extends StatefulWidget {
+  const News({super.key});
+  @override
+  State<News> createState() => _NewsState();
+}
+class _NewsState extends State<News> {
+  final text = TextEditingController();
+  String cls = list('classes').first;
+  String get msg => '${text.text}\n- $academy';
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Khabrein')),
+    body: ListView(padding: const EdgeInsets.all(12), children: [
+      TextField(controller: text, maxLines: 4, decoration: const InputDecoration(
+          labelText: 'Exam, meeting ya koi khabar', border: OutlineInputBorder())),
+      const SizedBox(height: 8),
+      FilledButton.icon(icon: const Icon(Icons.group), label: const Text('WhatsApp group chunein'),
+          onPressed: () => whatsapp(context, '', msg)),
+      classPicker(cls, (k) => setState(() => cls = k)),
+      for (final s in inClass(cls)) ListTile(
+        title: Text(s['Naam']), trailing: const Icon(Icons.send),
+        onTap: () => whatsapp(context, s['WhatsApp'], msg)),
+    ]),
+  );
+}
+
+class Settings extends StatefulWidget {
+  const Settings({super.key});
+  @override
+  State<Settings> createState() => _SettingsState();
+}
+class _SettingsState extends State<Settings> {
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Classes & Backup')),
+    body: ListView(children: [
+      ListTile(title: const Text('Nayi class add karein'), subtitle: Text(list('classes').join(', ')),
+        onTap: () async {
+          final r = await form(context, 'Class', ['Naam']);
+          final n = r?['Naam'] ?? '';
+          if (n.isNotEmpty && !list('classes').contains(n)) setState(() { list('classes').add(n); save(); });
+        }),
+      ListTile(title: const Text('Backup copy karein'), subtitle: const Text('Copy karke WhatsApp pe khud ko bhej dein'),
+        onTap: () async {
+          await Clipboard.setData(ClipboardData(text: jsonEncode(db)));
+          if (context.mounted) toast(context, 'Backup copy ho gaya');
+        }),
+      ListTile(title: const Text('Backup restore karein'), subtitle: const Text('Pehle backup text copy karein. Mojooda data badal jayega.'),
+        onTap: () async {
+          try {
+            final d = jsonDecode((await Clipboard.getData('text/plain'))!.text!) as Map<String, dynamic>;
+            if (d['students'] is! List) throw const FormatException();
+            setState(() { db = d; fill(); save(); });
+            if (context.mounted) toast(context, 'Restore ho gaya');
+          } catch (_) {
+            if (context.mounted) toast(context, 'Backup text sahi nahi');
+          }
+        }),
+    ]),
+  );
+}
