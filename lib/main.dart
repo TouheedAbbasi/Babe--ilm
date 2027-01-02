@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'cloud.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -17,7 +19,11 @@ void fill() {
   for (final k in ['students', 'teachers', 'courses', 'marks']) { db.putIfAbsent(k, () => []); }
   for (final k in ['att', 'tatt', 'fees', 'sal']) { db.putIfAbsent(k, () => {}); }
 }
-void save() => prefs.setString('db', jsonEncode(db));
+void save() {
+  prefs.setString('db', jsonEncode(db));
+  prefs.setBool('dirty', true);
+  sync();
+}
 String newId() => DateTime.now().microsecondsSinceEpoch.toString();
 String today() => DateTime.now().toIso8601String().substring(0, 10);
 String month() => today().substring(0, 7);
@@ -30,6 +36,7 @@ void main() async {
   prefs = await SharedPreferences.getInstance();
   db = jsonDecode(prefs.getString('db') ?? '{}');
   fill();
+  await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);
   runApp(MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
@@ -39,7 +46,9 @@ void main() async {
       filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(48, 48))),
       appBarTheme: const AppBarTheme(backgroundColor: navy, foregroundColor: Colors.white),
     ),
-    home: const Home(),
+    navigatorKey: navKey,
+    scaffoldMessengerKey: messengerKey,
+    home: const Gate(),
   ));
 }
 
@@ -101,7 +110,19 @@ class Home extends StatelessWidget {
       ('Classes & Backup', Icons.settings, const Settings()),
     ];
     return Scaffold(
-      appBar: AppBar(title: const Text('Baab-e-Ilm Academy')),
+      appBar: AppBar(title: const Text('Baab-e-Ilm Academy'), actions: [
+        if (role == 'admin') IconButton(tooltip: 'Admin Panel', icon: const Icon(Icons.admin_panel_settings),
+            onPressed: () => go(context, const AdminPanel())),
+        IconButton(tooltip: 'Logout', icon: const Icon(Icons.logout), onPressed: () async {
+          await sync();
+          if (prefs.getBool('dirty') == true) return say('Pehle internet on karke data sync karein');
+          await prefs.remove('db');
+          await prefs.remove('ver');
+          db = {};
+          fill();
+          await cloud.auth.signOut();
+        }),
+      ]),
       body: ListView(padding: const EdgeInsets.all(12), children: [
         Image.asset('assets/logo.jpg', height: 180),
         const SizedBox(height: 12),
