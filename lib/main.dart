@@ -1,10 +1,13 @@
 import 'dart:convert';
+import 'dart:ui' as ui;
+import 'package:flutter/rendering.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-const navy = Color(0xFF0B1F4D), gold = Color(0xFFC8901C), cream = Color(0xFFFFF8E7);
+const navy = Color(0xFF0B1F4D), gold = Color(0xFF8A5D00), cream = Color(0xFFFFF8E7);
 const academy = 'Baab-e-Ilm Academy, Jamshedpur';
 late SharedPreferences prefs;
 Map<String, dynamic> db = {};
@@ -32,6 +35,8 @@ void main() async {
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(seedColor: navy, primary: navy, secondary: gold),
       scaffoldBackgroundColor: cream,
+      inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
+      filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(48, 48))),
       appBarTheme: const AppBarTheme(backgroundColor: navy, foregroundColor: Colors.white),
     ),
     home: const Home(),
@@ -57,7 +62,11 @@ Future<Map<String, String>?> form(BuildContext c, String title, List<String> fie
     builder: (d) => AlertDialog(
       title: Text(title),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        for (final f in fields) TextField(controller: t[f], decoration: InputDecoration(labelText: f)),
+        for (final f in fields) Padding(padding: const EdgeInsets.only(top: 12), child: TextField(
+          controller: t[f], textInputAction: TextInputAction.next,
+          keyboardType: ['WhatsApp', 'Roll', 'Fees', 'Tankhwah', 'Marks', 'Total'].contains(f)
+              ? TextInputType.number : TextInputType.text,
+          decoration: InputDecoration(labelText: f))),
       ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
@@ -139,20 +148,24 @@ class _PeopleState extends State<People> {
     return Scaffold(
       appBar: AppBar(title: Text(widget.result ? 'Exam & Result' : isS ? 'Students' : isT ? 'Asatiza' : 'Courses')),
       floatingActionButton: widget.result ? null
-          : FloatingActionButton(onPressed: edit, child: const Icon(Icons.add)),
+          : FloatingActionButton.extended(onPressed: edit, icon: const Icon(Icons.add),
+          label: Text(isS ? 'Naya admission' : isT ? 'Naye ustad' : 'Naya course')),
       body: Column(children: [
         if (isS) classPicker(cls, (k) => setState(() => cls = k)),
         if (isS) Text('Kul: ${rows.length}'),
-        Expanded(child: ListView(children: [
+        if (!widget.result) const Text('Delete ke liye naam ko der tak dabayein', style: TextStyle(fontSize: 12)),
+        Expanded(child: ListView(padding: const EdgeInsets.only(bottom: 88), children: [
+          if (rows.isEmpty) Padding(padding: const EdgeInsets.all(32), child: Text(
+              isS ? 'Is class mein abhi koi bacha nahi.' : 'Abhi list khali hai.', textAlign: TextAlign.center)),
           for (final p in rows) ListTile(
             title: Text(p['Naam']),
             subtitle: Text(isS ? 'Roll ${p['Roll']}  •  ${p['Walid ka naam']}'
                 : isT ? '${p['Mazmoon']}  •  ₹${p['Tankhwah']}' : '${p['Muddat']}  •  ₹${p['Fees']}\n${p['Tafseel']}'),
             onTap: () => widget.result ? go(context, Results(p)) : edit(p),
-            trailing: widget.result || (!isS && !isT) ? null : IconButton(
-              tooltip: isS ? 'Is mahine ki fees' : 'Is mahine ki tankhwah',
-              icon: Icon(Icons.currency_rupee,
-                  color: bucket(isS ? 'fees' : 'sal', month())[p['id']] == true ? Colors.green : Colors.red),
+            trailing: widget.result || (!isS && !isT) ? null : TextButton.icon(
+              icon: Icon(bucket(isS ? 'fees' : 'sal', month())[p['id']] == true ? Icons.check_circle : Icons.pending),
+              label: Text(bucket(isS ? 'fees' : 'sal', month())[p['id']] == true
+                  ? (isS ? 'Fees mili' : 'Di gayi') : (isS ? 'Fees baqi' : 'Baqi')),
               onPressed: () => setState(() {
                 final m = bucket(isS ? 'fees' : 'sal', month());
                 m[p['id']] = m[p['id']] != true;
@@ -188,7 +201,7 @@ class _AttendanceState extends State<Attendance> {
     final rows = teachers ? list('teachers') : inClass(cls);
     return Scaffold(
       appBar: AppBar(title: Text('Hazri $date'), actions: [
-        IconButton(icon: const Icon(Icons.calendar_month), onPressed: () async {
+        IconButton(tooltip: 'Tareekh chunein', icon: const Icon(Icons.calendar_month), onPressed: () async {
           final d = await showDatePicker(context: context, initialDate: DateTime.parse(date),
               firstDate: DateTime(2025), lastDate: DateTime.now());
           if (d != null) setState(() => date = d.toIso8601String().substring(0, 10));
@@ -207,7 +220,7 @@ class _AttendanceState extends State<Attendance> {
                     onSelected: (_) => setState(() { m[p['id']] = val; save(); })),
             ]),
             trailing: m[p['id']] != false ? null : IconButton(
-              icon: const Icon(Icons.send, color: Colors.green),
+              tooltip: 'WhatsApp pe ittila', icon: const Icon(Icons.send, color: Colors.green),
               onPressed: () => whatsapp(context, p['WhatsApp'],
                   'Assalamu Alaikum,\n${p['Naam']} $date ko ghair-hazir hain.\n- $academy')),
           ),
@@ -251,6 +264,11 @@ class _PromoteState extends State<Promote> {
   );
 }
 
+// Har mazmoon mein 50 mein se 17 pass (total alag ho to isi nisbat se)
+bool passed(Map m) => num.parse(m['Marks']) * 50 >= 17 * num.parse(m['Total']);
+String grade(double p, bool pass) => !pass ? 'F'
+    : p >= 80 ? 'A+' : p >= 70 ? 'A' : p >= 60 ? 'B' : p >= 50 ? 'C' : 'D';
+
 class Results extends StatefulWidget {
   final Map s;
   const Results(this.s, {super.key});
@@ -259,26 +277,19 @@ class Results extends StatefulWidget {
 }
 class _ResultsState extends State<Results> {
   Future<void> add() async {
-    final r = await form(context, 'Marks', ['Exam', 'Mazmoon', 'Marks', 'Total']);
+    final r = await form(context, 'Test ke marks', ['Exam', 'Mazmoon', 'Marks', 'Total'], {'Total': '50'});
     if (r == null) return;
     final got = num.tryParse(r['Marks']!), total = num.tryParse(r['Total']!);
-    if (got == null || total == null || total <= 0 || got > total) {
-      if (mounted) toast(context, 'Marks sahi likhein');
+    if (r['Exam']!.isEmpty || r['Mazmoon']!.isEmpty || got == null || total == null || total <= 0 || got < 0 || got > total) {
+      if (mounted) toast(context, 'Sab khane sahi bharein');
       return;
     }
-    setState(() { list('marks').add({'sid': widget.s['id'], ...r}); save(); });
-  }
-  String report(String exam, List rows) {
-    num got = 0, total = 0;
-    var pass = true;
-    for (final m in rows) {
-      final g = num.parse(m['Marks']), t = num.parse(m['Total']);
-      got += g; total += t;
-      if (g / t < 0.33) pass = false;
-    }
-    return '$exam - ${widget.s['Naam']}\n'
-        '${rows.map((m) => '${m['Mazmoon']}: ${m['Marks']}/${m['Total']}').join('\n')}\n'
-        'Kul: $got/$total (${(got * 100 / total).toStringAsFixed(1)}%)\n${pass ? 'Kamyab' : 'Nakam'}';
+    setState(() {
+      // wahi mazmoon dobara likha to purana badal jaye
+      list('marks').removeWhere((m) => m['sid'] == widget.s['id'] && m['Exam'] == r['Exam'] && m['Mazmoon'] == r['Mazmoon']);
+      list('marks').add({'sid': widget.s['id'], ...r});
+      save();
+    });
   }
   @override
   Widget build(BuildContext context) {
@@ -287,18 +298,73 @@ class _ResultsState extends State<Results> {
       appBar: AppBar(title: Text(widget.s['Naam'])),
       floatingActionButton: FloatingActionButton(onPressed: add, child: const Icon(Icons.add)),
       body: ListView(children: [
-        for (final e in mine.map((m) => m['Exam']).toSet())
-          Card(child: ListTile(
-            title: Text(report(e, mine.where((m) => m['Exam'] == e).toList())),
-            trailing: IconButton(icon: const Icon(Icons.send),
-              onPressed: () => whatsapp(context, widget.s['WhatsApp'],
-                  '${report(e, mine.where((m) => m['Exam'] == e).toList())}\n- $academy')),
+        for (final String e in mine.map((m) => m['Exam'] as String).toSet())
+          ListTile(
+            title: Text(e),
+            subtitle: const Text('Dabayein: report card. Der tak dabayein: delete.'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => go(context, ReportCard(widget.s, e, mine.where((m) => m['Exam'] == e).toList())),
             onLongPress: () => setState(() {
               list('marks').removeWhere((m) => m['sid'] == widget.s['id'] && m['Exam'] == e);
               save();
             }),
-          )),
+          ),
       ]),
+    );
+  }
+}
+
+class ReportCard extends StatelessWidget {
+  final Map s;
+  final String exam;
+  final List rows;
+  ReportCard(this.s, this.exam, this.rows, {super.key});
+  final card = GlobalKey();
+
+  Future<void> share() async {
+    final box = card.currentContext!.findRenderObject() as RenderRepaintBoundary;
+    final image = await box.toImage(pixelRatio: 3);
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    await Share.shareXFiles([XFile.fromData(png!.buffer.asUint8List(), mimeType: 'image/png')],
+        fileNameOverrides: ['report_card.png']);
+  }
+
+  TableRow row(List<String> cells, [bool bold = false]) => TableRow(children: [
+    for (final c in cells) Padding(padding: const EdgeInsets.all(6),
+        child: Text(c, style: TextStyle(fontWeight: bold ? FontWeight.bold : FontWeight.normal))),
+  ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final got = rows.fold<num>(0, (a, m) => a + num.parse(m['Marks']));
+    final total = rows.fold<num>(0, (a, m) => a + num.parse(m['Total']));
+    final p = got * 100 / total;
+    final pass = rows.every((m) => passed(m));
+    return Scaffold(
+      appBar: AppBar(title: const Text('Report Card'), actions: [
+        IconButton(tooltip: 'Report card bhejein', icon: const Icon(Icons.share), onPressed: share),
+      ]),
+      body: SingleChildScrollView(child: RepaintBoundary(key: card, child: Container(
+        color: Colors.white,
+        padding: const EdgeInsets.all(16),
+        child: Column(children: [
+          Image.asset('assets/logo.jpg', height: 110),
+          const Text(academy, style: TextStyle(color: navy, fontSize: 18, fontWeight: FontWeight.bold)),
+          Text('$exam - Report Card', style: const TextStyle(color: gold, fontSize: 16)),
+          const SizedBox(height: 8),
+          Text('Naam: ${s['Naam']}\nWalid: ${s['Walid ka naam']}\nClass: ${s['class']}   Roll: ${s['Roll']}', textAlign: TextAlign.center),
+          const SizedBox(height: 12),
+          Table(border: TableBorder.all(color: navy), children: [
+            row(['Mazmoon', 'Marks', 'Total', 'Nateeja'], true),
+            for (final m in rows) row([m['Mazmoon'], m['Marks'], m['Total'], passed(m) ? 'Pass' : 'Fail']),
+            row(['Kul', '$got', '$total', ''], true),
+          ]),
+          const SizedBox(height: 12),
+          Text('Percentage: ${p.toStringAsFixed(1)}%   Grade: ${grade(p, pass)}', style: const TextStyle(fontSize: 16)),
+          Text(pass ? 'PASS' : 'FAIL', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold,
+              color: pass ? Colors.green : Colors.red)),
+        ]),
+      ))),
     );
   }
 }
